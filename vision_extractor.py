@@ -1,0 +1,110 @@
+"""
+Vision Extractor Engine for Modul 17: Image-to-Excel Chart Studio
+Uses Google Gemini Vision (google.genai) to extract structured chart & table data from images.
+"""
+
+import json
+import re
+from typing import Any, Dict
+from PIL import Image
+from google import genai
+from google.genai import types
+
+
+EXTRACTION_PROMPT = """
+You are an expert data analyst and mining/financial chart extraction engine.
+Analyze the uploaded image carefully and extract ALL numerical data, labels, titles, axis scales, and table values into a strict JSON object.
+
+First, determine `chart_mode`:
+- Use `"waterfall_dual_axis"` ONLY if the image is a Dual Y-Axis Waterfall chart comparing Resources (Left Y-axis) and Reserves (Right Y-axis) with starting classes, additions (e.g. Exploration, Factorial), deductions (e.g. Production/Depletion), and ending classes.
+- Use `"general_chart"` for any other chart or table (e.g., `"column"`, `"stacked_column"`, `"bar"`, `"line"`, `"pie"`, `"table"`).
+
+Return ONLY valid JSON (no markdown fences) matching this exact schema:
+{
+  "chart_mode": "waterfall_dual_axis" | "general_chart",
+  "chart_type": "waterfall_dual_axis" | "column" | "stacked_column" | "bar" | "line" | "pie" | "table",
+  "title": "Main chart title",
+  "subtitle": "Subtitle or unit description",
+  "unit": "e.g. Kg Logam Insitu Au",
+  "y1_label": "Left Y-axis label",
+  "y1_max": 36000,
+  "y1_step": 6000,
+  "y2_label": "Right Y-axis label (if dual axis, else empty)",
+  "y2_max": 12000,
+  "y2_step": 2000,
+  "footnote": "Any bottom note/caption in the image",
+  "waterfall_data": {
+    "start_label": "Awal 2025",
+    "end_label": "Akhir 2026",
+    "addition_res_label": "Eksplorasi 2026",
+    "addition_rsv_label": "Factorial Reserve",
+    "deduction_label": "Produksi 2026",
+    "resources": [
+      {"kelas": "Measured", "awal": 2352, "penambah": 0, "pengurang": -837, "color": "#2E7D32"},
+      {"kelas": "Indicated", "awal": 22650, "penambah": 2500, "pengurang": 0, "color": "#F4B41A"},
+      {"kelas": "Inferred", "awal": 5322, "penambah": 0, "pengurang": 0, "color": "#C62828"}
+    ],
+    "reserves": [
+      {"kelas": "Proven", "awal": 318, "penambah": 0, "pengurang": -167, "color": "#1565C0"},
+      {"kelas": "Probable", "awal": 4880, "penambah": 1000, "pengurang": -670, "color": "#0E7C6B"}
+    ]
+  },
+  "general_data": {
+    "category_col": "Kategori",
+    "rows": [
+      {"Kategori": "Item A", "Series 1": 100, "Series 2": 200}
+    ]
+  }
+}
+
+Rules:
+1. Convert Indonesian thousand separators (e.g. "22.650" -> 22650, "2.352" -> 2352) to plain numbers.
+2. Keep negative signs for deductions/production (e.g. -837, -167, -670).
+3. If `chart_mode` is `"general_chart"`, populate `general_data.rows` with clean numeric values for every visible bar/point/slice/row.
+4. Ensure all numbers are mathematically consistent with totals shown in the image.
+"""
+
+
+def extract_chart_from_image(image: Image.Image, api_key: str, model_name: str = "gemini-3.5-flash") -> Dict[str, Any]:
+    """Send image to Vision AI and parse structured JSON response with automatic fallback on 404/503."""
+    client = genai.Client(api_key=api_key)
+    candidates = [model_name] + [
+        m for m in [
+            "gemini-3.5-flash-lite",
+            "gemini-3.8-flash",
+            "gemini-3.7-flash",
+            "gemini-3.6-flash",
+            "gemini-flash-latest",
+        ] if m != model_name
+    ]
+
+    last_err = None
+    response = None
+    for candidate in candidates:
+        try:
+            response = client.models.generate_content(
+                model=candidate,
+                contents=[EXTRACTION_PROMPT, image],
+                config=types.GenerateContentConfig(
+                    temperature=0.1,
+                    response_mime_type="application/json",
+                ),
+            )
+            break
+        except Exception as err:
+            last_err = err
+            msg = str(err)
+            if "404" in msg or "503" in msg or "UNAVAILABLE" in msg or "NOT_FOUND" in msg:
+                continue
+            raise
+
+    if response is None:
+        raise last_err
+
+    raw_text = (response.text or "").strip()
+    # Strip markdown code fences if present
+    raw_text = re.sub(r"^```(?:json)?\s*", "", raw_text)
+    raw_text = re.sub(r"\s*```$", "", raw_text)
+
+    data = json.loads(raw_text)
+    return data
