@@ -50,10 +50,10 @@ st.markdown("""
 def _get_default_api_key() -> str:
     try:
         if "GEMINI_API_KEY" in st.secrets:
-            return str(st.secrets["GEMINI_API_KEY"])
+            return str(st.secrets["GEMINI_API_KEY"]).strip()
     except Exception:
         pass
-    env_key = os.environ.get("GEMINI_API_KEY", "")
+    env_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if env_key:
         return env_key
     copilot_cfg = r"G:\My Drive\1020_Trilaksana_AI_Copilot\config\config.json"
