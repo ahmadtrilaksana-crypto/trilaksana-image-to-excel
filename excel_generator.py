@@ -675,15 +675,40 @@ def generate_general_xlsx_bytes(meta: Dict[str, Any], df_gen: pd.DataFrame) -> b
 
     f_title = wb.add_format({"bold": True, "font_size": 14, "font_color": "#0B3C6D"})
     f_sub = wb.add_format({"font_size": 9.5, "font_color": "#4A5568"})
-    f_hdr = wb.add_format({"bold": True, "font_color": "#FFFFFF", "bg_color": "#0B3C6D", "border": 1, "align": "center"})
-    f_lbl = wb.add_format({"bold": True, "border": 1, "bg_color": "#F8FAFC"})
-    f_num = wb.add_format({"num_format": "#,##0.##", "border": 1})
-    f_tot = wb.add_format({"num_format": "#,##0.##", "border": 1, "bold": True, "bg_color": "#EDF2F7"})
+    f_hdr = wb.add_format({"bold": True, "font_color": "#FFFFFF", "bg_color": "#0B3C6D", "border": 1, "align": "center", "valign": "vcenter"})
+    f_lbl = wb.add_format({"bold": True, "border": 1, "bg_color": "#F8FAFC", "valign": "vcenter"})
+    f_num_int = wb.add_format({"num_format": "#,##0", "border": 1, "valign": "vcenter"})
+    f_num_dec = wb.add_format({"num_format": "General", "border": 1, "valign": "vcenter"})
+    f_tot_int = wb.add_format({"num_format": "#,##0", "border": 1, "bold": True, "bg_color": "#EDF2F7", "valign": "vcenter"})
+    f_tot_dec = wb.add_format({"num_format": "General", "border": 1, "bold": True, "bg_color": "#EDF2F7", "valign": "vcenter"})
 
     ws.write("A1", title, f_title)
     ws.write("A2", subtitle, f_sub)
-    ws.set_column("A:A", 24)
-    ws.set_column(1, max(1, len(df_gen.columns) - 1), 15)
+    ws.set_row(3, 24)
+
+    # Auto-fit column widths so headers and values never get clipped
+    for c_idx, col_name in enumerate(df_gen.columns):
+        max_len = len(str(col_name))
+        for v in df_gen[col_name].tolist():
+            max_len = max(max_len, len(str(v)))
+        ws.set_column(c_idx, c_idx, min(max(max_len + 5, 16), 36))
+
+    # Determine per-column number format (integer vs decimal) so no trailing '.' appears
+    col_is_int = {}
+    for c_idx, col_name in enumerate(df_gen.columns):
+        if c_idx == 0 and chart_type != "scatter":
+            continue
+        is_int = True
+        for v in df_gen[col_name].tolist():
+            try:
+                fv = float(v)
+                if fv != int(fv):
+                    is_int = False
+                    break
+            except (ValueError, TypeError):
+                is_int = False
+                break
+        col_is_int[c_idx] = is_int
 
     # Write table at row 4 (0-idx 3)
     for c_idx, col_name in enumerate(df_gen.columns):
@@ -696,17 +721,19 @@ def generate_general_xlsx_bytes(meta: Dict[str, Any], df_gen: pd.DataFrame) -> b
             if c_idx == 0 and chart_type != "scatter":
                 ws.write(4 + r_idx, c_idx, str(val), f_lbl)
             else:
+                num_fmt = f_num_int if col_is_int.get(c_idx, False) else f_num_dec
                 try:
-                    ws.write(4 + r_idx, c_idx, float(val), f_num)
+                    ws.write(4 + r_idx, c_idx, float(val), num_fmt)
                 except (ValueError, TypeError):
                     ws.write(4 + r_idx, c_idx, str(val), f_lbl)
 
     # Total row
     tot_r = 4 + n_rows
-    ws.write(tot_r, 0, "Total", f_tot)
+    ws.write(tot_r, 0, "Total", f_tot_int)
     for c_idx in range(1, len(df_gen.columns)):
         col_ltr = xlsxwriter.utility.xl_col_to_name(c_idx)
-        ws.write_formula(tot_r, c_idx, f"=SUM({col_ltr}5:{col_ltr}{4 + n_rows})", f_tot)
+        tot_fmt = f_tot_int if col_is_int.get(c_idx, False) else f_tot_dec
+        ws.write_formula(tot_r, c_idx, f"=SUM({col_ltr}5:{col_ltr}{4 + n_rows})", tot_fmt)
 
     if chart_type != "table" and len(df_gen.columns) > 1 and n_rows > 0:
         palette = ["#0B3C6D", "#0E7C6B", "#F4B41A", "#F37021", "#C62828", "#0077B6", "#6B46C1"]
@@ -781,6 +808,10 @@ def generate_general_xlsx_bytes(meta: Dict[str, Any], df_gen: pd.DataFrame) -> b
                     s_cfg["marker"] = {"type": "circle", "size": 6, "fill": {"color": col_hex}}
                     if chart_type == "scatter":
                         s_cfg.pop("data_labels", None)
+                elif chart_type in ("area", "stacked_area"):
+                    s_cfg["fill"] = {"color": col_hex, "transparency": 65}
+                    s_cfg["border"] = {"color": col_hex, "width": 2.0}
+                    s_cfg["data_labels"] = {"value": True, "font": {"size": 8.5, "bold": True, "color": "#0B3C6D"}}
                 elif chart_type == "radar":
                     s_cfg["fill"] = {"color": col_hex, "transparency": 65}
                     s_cfg["line"] = {"color": col_hex, "width": 2.0}
