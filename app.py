@@ -19,6 +19,7 @@ from excel_generator import (
     generate_multi_sheet_xlsx_bytes,
     render_waterfall_png_bytes,
 )
+from mpp_processor import parse_mpp_bytes, generate_mpp_xlsx_bytes
 
 st.set_page_config(
     page_title="Modul 17 — Image-to-Excel Chart Studio",
@@ -131,10 +132,11 @@ with st.sidebar:
         _load_sample_waterfall()
         st.rerun()
 
-    mode_options = ["waterfall_dual_axis", "multi_sheet_tables", "general_chart"]
+    mode_options = ["waterfall_dual_axis", "multi_sheet_tables", "mpp_gantt", "general_chart"]
     mode_labels = {
         "waterfall_dual_axis": "Waterfall Dual Y-Axis (RnR)",
         "multi_sheet_tables": "Multi-Tab & Rumus Lintas-Sheet",
+        "mpp_gantt": "MS Project (.mpp) → Gantt Excel",
         "general_chart": "Grafik Umum / Tabel Tunggal",
     }
     cur_mode = st.session_state.get("chart_mode", "waterfall_dual_axis")
@@ -160,14 +162,31 @@ with st.sidebar:
 col_up, col_edit = st.columns([1.0, 1.35], gap="large")
 
 with col_up:
-    st.subheader("1️⃣ Upload Gambar Grafik / Tabel / PDF")
+    st.subheader("1️⃣ Upload Gambar / PDF / MS Project (.mpp)")
     uploaded_file = st.file_uploader(
-        "Pilih file Gambar (PNG, JPG, WEBP) atau Laporan PDF",
-        type=["png", "jpg", "jpeg", "webp", "pdf"],
+        "Pilih file Gambar (PNG, JPG, WEBP), Laporan PDF, atau MS Project (.mpp)",
+        type=["png", "jpg", "jpeg", "webp", "pdf", "mpp"],
     )
     images_to_extract = []
     if uploaded_file is not None:
-        if uploaded_file.name.lower().endswith(".pdf"):
+        is_mpp = uploaded_file.name.lower().endswith(".mpp")
+        if is_mpp:
+            st.success(f"📅 File MS Project terdeteksi: **{uploaded_file.name}**")
+            if st.button("📅 Ekstrak Jadwal & Gantt Chart (.mpp)", type="primary", use_container_width=True):
+                with st.spinner("Membaca struktur jadwal MS Project (.mpp)..."):
+                    try:
+                        mpp_meta, df_mpp = parse_mpp_bytes(uploaded_file.getvalue(), uploaded_file.name)
+                        st.session_state["has_data"] = True
+                        st.session_state["chart_mode"] = "mpp_gantt"
+                        st.session_state["meta"] = mpp_meta
+                        st.session_state["df_mpp"] = df_mpp
+                        st.session_state.pop("out_xlsx", None)
+                        st.session_state.pop("out_png", None)
+                        st.success("Berhasil mengekstrak seluruh kegiatan & tanggal dari .mpp!")
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"Gagal membaca .mpp: {exc}")
+        elif uploaded_file.name.lower().endswith(".pdf"):
             pdf_bytes = uploaded_file.getvalue()
             doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
             total_pages = len(doc)
@@ -189,7 +208,7 @@ with col_up:
             images_to_extract = [img]
             st.image(img, caption="Gambar yang di-upload", use_container_width=True)
 
-        if st.button("🔍 Ekstrak Data dengan Trilaksana Engine", type="primary", use_container_width=True):
+        if not is_mpp and st.button("🔍 Ekstrak Data dengan Trilaksana Engine", type="primary", use_container_width=True):
             if not api_key:
                 st.error("Trilaksana Engine belum dikonfigurasi. Isi GEMINI_API_KEY di `.streamlit/secrets.toml`.")
             elif not images_to_extract:
@@ -326,6 +345,28 @@ with col_edit:
                         st.session_state["out_xlsx"] = xlsx_bytes
                         st.session_state["out_png"] = None
                         st.session_state["out_name"] = "Laporan_Multi_Tab_Dinamis.xlsx"
+        elif st.session_state["chart_mode"] == "mpp_gantt":
+            df_mpp = st.session_state.get("df_mpp", pd.DataFrame())
+            if len(df_mpp) == 0:
+                st.warning("Belum ada data .mpp. Upload file .mpp lalu klik Ekstrak Jadwal.")
+            else:
+                k1, k2, k3, k4 = st.columns(4)
+                k1.metric("Total Kegiatan", len(df_mpp))
+                k2.metric("Selesai (100%)", int((df_mpp["Status"] == "Selesai").sum()))
+                k3.metric("Sedang Berjalan", int((df_mpp["Status"] == "Sedang Berjalan").sum()))
+                k4.metric("Jalur Kritis", int((df_mpp["Jalur Kritis"] == "CRITICAL").sum()))
+                df_mpp_edit = st.data_editor(
+                    df_mpp,
+                    num_rows="dynamic",
+                    use_container_width=True,
+                    key="editor_mpp",
+                )
+                if st.button("⚡ Generate Excel Jadwal & Gantt Chart (.xlsx)", type="primary", use_container_width=True):
+                    with st.spinner("Membuat file .xlsx dengan Gantt Chart Tanggal Asli..."):
+                        xlsx_bytes = generate_mpp_xlsx_bytes(meta, df_mpp_edit)
+                        st.session_state["out_xlsx"] = xlsx_bytes
+                        st.session_state["out_png"] = None
+                        st.session_state["out_name"] = "Timeline_MSProject_Gantt.xlsx"
         else:
             chart_types = [
                 "column", "stacked_column", "bar", "stacked_bar",
