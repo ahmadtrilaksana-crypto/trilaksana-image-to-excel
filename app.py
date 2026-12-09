@@ -5,12 +5,14 @@ Converts chart/table images into dynamic, formula-driven .xlsx workbooks
 (Dual-Axis Waterfall Resources & Reserves + General Charts).
 """
 
+import io
 import os
 import pandas as pd
+import pymupdf
 import streamlit as st
 from PIL import Image
 
-from vision_extractor import extract_chart_from_image
+from vision_extractor import extract_chart_from_images
 from excel_generator import (
     generate_waterfall_xlsx_bytes,
     generate_general_xlsx_bytes,
@@ -150,22 +152,44 @@ with st.sidebar:
 col_up, col_edit = st.columns([1.0, 1.35], gap="large")
 
 with col_up:
-    st.subheader("1️⃣ Upload Gambar Grafik / Tabel")
-    uploaded_img = st.file_uploader(
-        "Pilih file gambar (PNG, JPG, JPEG, WEBP)",
-        type=["png", "jpg", "jpeg", "webp"],
+    st.subheader("1️⃣ Upload Gambar Grafik / Tabel / PDF")
+    uploaded_file = st.file_uploader(
+        "Pilih file Gambar (PNG, JPG, WEBP) atau Laporan PDF",
+        type=["png", "jpg", "jpeg", "webp", "pdf"],
     )
-    if uploaded_img is not None:
-        img = Image.open(uploaded_img)
-        st.image(img, caption="Gambar yang di-upload", use_container_width=True)
+    images_to_extract = []
+    if uploaded_file is not None:
+        if uploaded_file.name.lower().endswith(".pdf"):
+            pdf_bytes = uploaded_file.getvalue()
+            doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+            total_pages = len(doc)
+            st.caption(f"📄 PDF terdeteksi: **{total_pages} halaman**")
+            selected_pages = st.multiselect(
+                "Pilih halaman PDF yang berisi tabel/grafik (bisa lebih dari 1 halaman):",
+                options=list(range(1, total_pages + 1)),
+                default=[1],
+                help="Hanya halaman yang dipilih yang akan dipindai agar AI tetap fokus dan akurat.",
+            )
+            for p_num in selected_pages:
+                page = doc.load_page(p_num - 1)
+                pix = page.get_pixmap(matrix=pymupdf.Matrix(200 / 72, 200 / 72))
+                pil_img = Image.open(io.BytesIO(pix.tobytes("png")))
+                images_to_extract.append(pil_img)
+                st.image(pil_img, caption=f"Halaman {p_num} dari {total_pages}", use_container_width=True)
+        else:
+            img = Image.open(uploaded_file)
+            images_to_extract = [img]
+            st.image(img, caption="Gambar yang di-upload", use_container_width=True)
 
         if st.button("🔍 Ekstrak Data dengan Trilaksana Engine", type="primary", use_container_width=True):
             if not api_key:
                 st.error("Trilaksana Engine belum dikonfigurasi. Isi GEMINI_API_KEY di `.streamlit/secrets.toml`.")
+            elif not images_to_extract:
+                st.warning("Pilih minimal 1 halaman PDF terlebih dahulu.")
             else:
-                with st.spinner("Membaca struktur grafik & angka dengan Trilaksana Engine..."):
+                with st.spinner("Membaca struktur grafik, tabel & rumus dengan Trilaksana Engine..."):
                     try:
-                        extracted = extract_chart_from_image(img, api_key=api_key, model_name=model_name)
+                        extracted = extract_chart_from_images(images_to_extract, api_key=api_key, model_name=model_name)
                         mode = extracted.get("chart_mode", "general_chart")
                         st.session_state["has_data"] = True
                         st.session_state["chart_mode"] = mode
@@ -189,6 +213,7 @@ with col_up:
                             "addition_rsv_label": wf.get("addition_rsv_label", "Penambah Rsv"),
                             "deduction_label": wf.get("deduction_label", "Pengurang"),
                             "footnote": extracted.get("footnote", ""),
+                            "calculation_explanation": extracted.get("calculation_explanation", ""),
                         }
                         if mode == "waterfall_dual_axis":
                             st.session_state["df_res"] = pd.DataFrame(wf.get("resources", []))
@@ -199,12 +224,12 @@ with col_up:
                             st.session_state["meta"]["col_rules"] = gen_obj.get("col_rules", {})
                             st.session_state["meta"]["computed_cols"] = gen_obj.get("computed_cols", [])
                             st.session_state["df_gen"] = pd.DataFrame(gen_rows)
-                        st.success("Berhasil mengekstrak data dari gambar! Silakan periksa & sesuaikan di panel kanan.")
+                        st.success("Berhasil mengekstrak data! Silakan periksa & sesuaikan di panel kanan.")
                         st.rerun()
                     except Exception as exc:
-                        st.error(f"Gagal mengekstrak gambar: {exc}")
+                        st.error(f"Gagal mengekstrak: {exc}")
     else:
-        st.info("Upload gambar grafik/slide di atas, atau langsung uji generator `.xlsx` menggunakan data contoh di panel kanan.")
+        st.info("Upload gambar grafik/slide atau file PDF di atas untuk dipindai otomatis oleh Trilaksana Engine.")
 
 with col_edit:
     st.subheader("2️⃣ Verifikasi & Edit Data Sebelum Export")
@@ -212,6 +237,8 @@ with col_edit:
         st.info("Belum ada data. Upload gambar di panel kiri lalu klik **🔍 Ekstrak Data dengan Trilaksana Engine** untuk memindai isi gambar secara otomatis.")
     else:
         meta = st.session_state.get("meta", {})
+        if meta.get("calculation_explanation"):
+            st.info(f"🧮 **Dasar Perhitungan Terdeteksi:** {meta['calculation_explanation']}")
 
         with st.expander("📝 Judul, Sumbu & Catatan", expanded=False):
             meta["title"] = st.text_input("Judul Utama", value=meta.get("title", ""))

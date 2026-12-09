@@ -5,7 +5,7 @@ Uses Google Gemini Vision (google.genai) to extract structured chart & table dat
 
 import json
 import re
-from typing import Any, Dict
+from typing import Any, Dict, List, Union
 from PIL import Image
 from google import genai
 from google.genai import types
@@ -36,6 +36,7 @@ Return ONLY valid JSON (no markdown fences) matching this exact schema:
   "y2_max": 12000,
   "y2_step": 2000,
   "footnote": "Any bottom note/caption in the image",
+  "calculation_explanation": "Brief Indonesian explanation of the underlying calculation basis / formulas detected across the table(s) or pages (if applicable)",
   "waterfall_data": {
     "start_label": "Awal 2025",
     "end_label": "Akhir 2026",
@@ -77,8 +78,8 @@ Rules:
 """
 
 
-def extract_chart_from_image(image: Image.Image, api_key: str, model_name: str = "gemini-3.5-flash") -> Dict[str, Any]:
-    """Send image to Vision AI and parse structured JSON response with automatic fallback on 404/503."""
+def extract_chart_from_images(images: List[Image.Image], api_key: str, model_name: str = "gemini-3.5-flash") -> Dict[str, Any]:
+    """Send one or more images (e.g. selected PDF pages) to Vision AI and parse structured JSON response."""
     client = genai.Client(api_key=api_key)
     candidates = [model_name] + [
         m for m in [
@@ -90,13 +91,14 @@ def extract_chart_from_image(image: Image.Image, api_key: str, model_name: str =
         ] if m != model_name
     ]
 
+    contents: List[Any] = [EXTRACTION_PROMPT] + list(images)
     last_err = None
     response = None
     for candidate in candidates:
         try:
             response = client.models.generate_content(
                 model=candidate,
-                contents=[EXTRACTION_PROMPT, image],
+                contents=contents,
                 config=types.GenerateContentConfig(
                     temperature=0.1,
                     response_mime_type="application/json",
@@ -114,9 +116,13 @@ def extract_chart_from_image(image: Image.Image, api_key: str, model_name: str =
         raise last_err
 
     raw_text = (response.text or "").strip()
-    # Strip markdown code fences if present
     raw_text = re.sub(r"^```(?:json)?\s*", "", raw_text)
     raw_text = re.sub(r"\s*```$", "", raw_text)
 
     data = json.loads(raw_text)
     return data
+
+
+def extract_chart_from_image(image: Image.Image, api_key: str, model_name: str = "gemini-3.5-flash") -> Dict[str, Any]:
+    """Single-image wrapper for backward compatibility."""
+    return extract_chart_from_images([image], api_key=api_key, model_name=model_name)
