@@ -256,7 +256,11 @@ with col_edit:
                     st.session_state["out_png"] = png_bytes
                     st.session_state["out_name"] = "Waterfall_RnR_Dashboard_Dinamis.xlsx"
         else:
-            chart_types = ["column", "stacked_column", "bar", "line", "pie", "table"]
+            chart_types = [
+                "column", "stacked_column", "bar", "stacked_bar",
+                "line", "combo", "area", "stacked_area",
+                "pie", "doughnut", "radar", "scatter", "table",
+            ]
             cur_ct = meta.get("chart_type", "column")
             meta["chart_type"] = st.selectbox(
                 "Jenis Grafik Excel",

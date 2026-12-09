@@ -17,12 +17,15 @@ Analyze the uploaded image carefully and extract ALL numerical data, labels, tit
 
 First, determine `chart_mode`:
 - Use `"waterfall_dual_axis"` ONLY if the image is a Dual Y-Axis Waterfall chart comparing Resources (Left Y-axis) and Reserves (Right Y-axis) with starting classes, additions (e.g. Exploration, Factorial), deductions (e.g. Production/Depletion), and ending classes.
-- Use `"general_chart"` for any other chart or table (e.g., `"column"`, `"stacked_column"`, `"bar"`, `"line"`, `"pie"`, `"table"`).
+- Use `"general_chart"` for any other chart or table (e.g., `"column"`, `"stacked_column"`, `"bar"`, `"stacked_bar"`, `"line"`, `"combo"`, `"area"`, `"stacked_area"`, `"pie"`, `"doughnut"`, `"radar"`, `"scatter"`, `"table"`).
+  - Use `"combo"` when the chart combines vertical bars/columns AND a line (often with Left & Right Y-axes).
+  - Use `"radar"` for spider/polar/radar charts.
+  - Use `"scatter"` for X-Y scatter plots with numeric X and Y axes.
 
 Return ONLY valid JSON (no markdown fences) matching this exact schema:
 {
   "chart_mode": "waterfall_dual_axis" | "general_chart",
-  "chart_type": "waterfall_dual_axis" | "column" | "stacked_column" | "bar" | "line" | "pie" | "table",
+  "chart_type": "waterfall_dual_axis" | "column" | "stacked_column" | "bar" | "stacked_bar" | "line" | "combo" | "area" | "stacked_area" | "pie" | "doughnut" | "radar" | "scatter" | "table",
   "title": "Main chart title",
   "subtitle": "Subtitle or unit description",
   "unit": "e.g. Kg Logam Insitu Au",

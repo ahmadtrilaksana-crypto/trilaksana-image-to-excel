@@ -671,6 +671,7 @@ def generate_general_xlsx_bytes(meta: Dict[str, Any], df_gen: pd.DataFrame) -> b
     subtitle = meta.get("subtitle", "")
     chart_type = meta.get("chart_type", "column")
     y1_label = meta.get("y1_label", "Nilai")
+    y2_label = meta.get("y2_label", "Nilai Sekunder")
 
     f_title = wb.add_format({"bold": True, "font_size": 14, "font_color": "#0B3C6D"})
     f_sub = wb.add_format({"font_size": 9.5, "font_color": "#4A5568"})
@@ -692,7 +693,7 @@ def generate_general_xlsx_bytes(meta: Dict[str, Any], df_gen: pd.DataFrame) -> b
     for r_idx, row in df_gen.reset_index(drop=True).iterrows():
         for c_idx, col_name in enumerate(df_gen.columns):
             val = row[col_name]
-            if c_idx == 0:
+            if c_idx == 0 and chart_type != "scatter":
                 ws.write(4 + r_idx, c_idx, str(val), f_lbl)
             else:
                 try:
@@ -708,39 +709,94 @@ def generate_general_xlsx_bytes(meta: Dict[str, Any], df_gen: pd.DataFrame) -> b
         ws.write_formula(tot_r, c_idx, f"=SUM({col_ltr}5:{col_ltr}{4 + n_rows})", f_tot)
 
     if chart_type != "table" and len(df_gen.columns) > 1 and n_rows > 0:
-        if chart_type == "stacked_column":
-            ch = wb.add_chart({"type": "column", "subtype": "stacked"})
-        elif chart_type == "bar":
-            ch = wb.add_chart({"type": "bar"})
-        elif chart_type == "line":
-            ch = wb.add_chart({"type": "line"})
-        elif chart_type == "pie":
-            ch = wb.add_chart({"type": "pie"})
-        else:
-            ch = wb.add_chart({"type": "column"})
-
         palette = ["#0B3C6D", "#0E7C6B", "#F4B41A", "#F37021", "#C62828", "#0077B6", "#6B46C1"]
-        for c_idx in range(1, len(df_gen.columns)):
-            col_hex = palette[(c_idx - 1) % len(palette)]
-            s_cfg = {
-                "name": ["Data & Grafik", 3, c_idx],
-                "categories": ["Data & Grafik", 4, 0, 3 + n_rows, 0],
-                "values": ["Data & Grafik", 4, c_idx, 3 + n_rows, c_idx],
-                "data_labels": {"value": True, "font": {"size": 8.5, "bold": True}},
-            }
-            if chart_type != "pie":
-                s_cfg["fill"] = {"color": col_hex}
-                if chart_type == "line":
-                    s_cfg["line"] = {"color": col_hex, "width": 2.2}
-                    s_cfg["marker"] = {"type": "circle", "size": 6}
-            ch.add_series(s_cfg)
 
-        ch.set_title({"name": title, "name_font": {"size": 12, "bold": True, "color": "#0B3C6D"}})
-        if chart_type != "pie":
+        if chart_type == "combo" and len(df_gen.columns) >= 3:
+            # All numeric columns except last -> Column on Primary Y; Last numeric column -> Line on Secondary Y
+            ch = wb.add_chart({"type": "column"})
+            ch_line = wb.add_chart({"type": "line"})
+            last_col = len(df_gen.columns) - 1
+            for c_idx in range(1, last_col):
+                col_hex = palette[(c_idx - 1) % len(palette)]
+                ch.add_series({
+                    "name": ["Data & Grafik", 3, c_idx],
+                    "categories": ["Data & Grafik", 4, 0, 3 + n_rows, 0],
+                    "values": ["Data & Grafik", 4, c_idx, 3 + n_rows, c_idx],
+                    "fill": {"color": col_hex},
+                    "data_labels": {"value": True, "font": {"size": 8.5, "bold": True}},
+                })
+            line_col = palette[(last_col - 1) % len(palette)]
+            ch_line.add_series({
+                "name": ["Data & Grafik", 3, last_col],
+                "categories": ["Data & Grafik", 4, 0, 3 + n_rows, 0],
+                "values": ["Data & Grafik", 4, last_col, 3 + n_rows, last_col],
+                "y2_axis": True,
+                "line": {"color": "#F37021", "width": 2.5},
+                "marker": {"type": "circle", "size": 7, "fill": {"color": "#F37021"}, "border": {"color": "#FFFFFF"}},
+                "data_labels": {"value": True, "font": {"size": 8.5, "bold": True, "color": "#D9531E"}},
+            })
+            ch.combine(ch_line)
+            ch.set_title({"name": title, "name_font": {"size": 12, "bold": True, "color": "#0B3C6D"}})
             ch.set_y_axis({"name": y1_label, "major_gridlines": {"visible": True, "line": {"color": "#E2E8F0"}}})
-        ch.set_legend({"position": "top"})
-        ch.set_size({"width": 960, "height": 480})
-        ws.insert_chart(tot_r + 2, 0, ch)
+            ch.set_y2_axis({"name": y2_label or str(df_gen.columns[last_col])})
+            ch.set_legend({"position": "top"})
+            ch.set_size({"width": 960, "height": 480})
+            ws.insert_chart(tot_r + 2, 0, ch)
+        else:
+            if chart_type == "stacked_column":
+                ch = wb.add_chart({"type": "column", "subtype": "stacked"})
+            elif chart_type == "bar":
+                ch = wb.add_chart({"type": "bar"})
+            elif chart_type == "stacked_bar":
+                ch = wb.add_chart({"type": "bar", "subtype": "stacked"})
+            elif chart_type == "line":
+                ch = wb.add_chart({"type": "line"})
+            elif chart_type == "area":
+                ch = wb.add_chart({"type": "area"})
+            elif chart_type == "stacked_area":
+                ch = wb.add_chart({"type": "area", "subtype": "stacked"})
+            elif chart_type == "pie":
+                ch = wb.add_chart({"type": "pie"})
+            elif chart_type == "doughnut":
+                ch = wb.add_chart({"type": "doughnut"})
+            elif chart_type == "radar":
+                ch = wb.add_chart({"type": "radar", "subtype": "filled"})
+            elif chart_type == "scatter":
+                ch = wb.add_chart({"type": "scatter", "subtype": "straight_with_markers"})
+            else:
+                ch = wb.add_chart({"type": "column"})
+
+            for c_idx in range(1, len(df_gen.columns)):
+                col_hex = palette[(c_idx - 1) % len(palette)]
+                s_cfg = {
+                    "name": ["Data & Grafik", 3, c_idx],
+                    "categories": ["Data & Grafik", 4, 0, 3 + n_rows, 0],
+                    "values": ["Data & Grafik", 4, c_idx, 3 + n_rows, c_idx],
+                    "data_labels": {"value": True, "font": {"size": 8.5, "bold": True}},
+                }
+                if chart_type in ("pie", "doughnut"):
+                    pass
+                elif chart_type in ("line", "scatter"):
+                    s_cfg["line"] = {"color": col_hex, "width": 2.2}
+                    s_cfg["marker"] = {"type": "circle", "size": 6, "fill": {"color": col_hex}}
+                    if chart_type == "scatter":
+                        s_cfg.pop("data_labels", None)
+                elif chart_type == "radar":
+                    s_cfg["fill"] = {"color": col_hex, "transparency": 65}
+                    s_cfg["line"] = {"color": col_hex, "width": 2.0}
+                    s_cfg.pop("data_labels", None)
+                else:
+                    s_cfg["fill"] = {"color": col_hex}
+                ch.add_series(s_cfg)
+
+            ch.set_title({"name": title, "name_font": {"size": 12, "bold": True, "color": "#0B3C6D"}})
+            if chart_type not in ("pie", "doughnut", "radar"):
+                ch.set_y_axis({"name": y1_label, "major_gridlines": {"visible": True, "line": {"color": "#E2E8F0"}}})
+                if chart_type == "scatter":
+                    ch.set_x_axis({"name": str(df_gen.columns[0]), "major_gridlines": {"visible": True, "line": {"color": "#E2E8F0"}}})
+            ch.set_legend({"position": "top"})
+            ch.set_size({"width": 960, "height": 480})
+            ws.insert_chart(tot_r + 2, 0, ch)
 
     wb.close()
     xlsx_buf.seek(0)
