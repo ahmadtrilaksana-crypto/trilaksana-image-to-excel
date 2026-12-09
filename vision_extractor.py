@@ -56,6 +56,13 @@ Return ONLY valid JSON (no markdown fences) matching this exact schema:
     "category_col": "Kategori",
     "rows": [
       {"Kategori": "Item A", "Series 1": 100, "Series 2": 200}
+    ],
+    "col_rules": {
+      "Series 1": "sum",
+      "Series 2": "average"
+    },
+    "computed_cols": [
+      {"col_name": "Selisih", "op": "sub", "col_a": "Series 2", "col_b": "Series 1"}
     ]
   }
 }
@@ -63,8 +70,10 @@ Return ONLY valid JSON (no markdown fences) matching this exact schema:
 Rules:
 1. Convert Indonesian thousand separators (e.g. "22.650" -> 22650, "2.352" -> 2352) to plain numbers.
 2. Keep negative signs for deductions/production (e.g. -837, -167, -670).
-3. If `chart_mode` is `"general_chart"`, populate `general_data.rows` with clean numeric values for every visible bar/point/slice/row.
-4. Ensure all numbers are mathematically consistent with totals shown in the image.
+3. If `chart_mode` is `"general_chart"`, populate `general_data.rows` with clean numeric values for every visible bar/point/slice/row (exclude any bottom Total/Average summary row from `rows` because Excel will calculate it with formulas).
+4. For `col_rules`: use `"sum"` for volumes/tonnages/costs/revenues, `"average"` for grades/percentages/ratios/prices.
+5. If the image is a table containing a calculated column (e.g. Total, Selisih/Diff, Ratio/Recovery), optionally list it in `computed_cols` with `op` in `["add", "sub", "mul", "div", "pct_diff"]` referencing `col_a` and `col_b` so Excel writes live formulas.
+6. Ensure all numbers are mathematically consistent with totals shown in the image.
 """
 
 

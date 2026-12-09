@@ -194,7 +194,10 @@ with col_up:
                             st.session_state["df_res"] = pd.DataFrame(wf.get("resources", []))
                             st.session_state["df_rsv"] = pd.DataFrame(wf.get("reserves", []))
                         else:
-                            gen_rows = (extracted.get("general_data", {}) or {}).get("rows", [])
+                            gen_obj = extracted.get("general_data", {}) or {}
+                            gen_rows = gen_obj.get("rows", [])
+                            st.session_state["meta"]["col_rules"] = gen_obj.get("col_rules", {})
+                            st.session_state["meta"]["computed_cols"] = gen_obj.get("computed_cols", [])
                             st.session_state["df_gen"] = pd.DataFrame(gen_rows)
                         st.success("Berhasil mengekstrak data dari gambar! Silakan periksa & sesuaikan di panel kanan.")
                         st.rerun()
@@ -263,10 +266,15 @@ with col_edit:
             ]
             cur_ct = meta.get("chart_type", "column")
             meta["chart_type"] = st.selectbox(
-                "Jenis Grafik Excel",
+                "Jenis Output / Grafik Excel",
                 chart_types,
                 index=chart_types.index(cur_ct) if cur_ct in chart_types else 0,
             )
+            if meta["chart_type"] == "table":
+                meta["include_min_max"] = st.checkbox(
+                    "Sertakan Rumus Pintar (Weighted Avg / Average, MIN, MAX)",
+                    value=meta.get("include_min_max", True),
+                )
             df_gen_default = st.session_state.get(
                 "df_gen",
                 pd.DataFrame([

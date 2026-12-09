@@ -714,12 +714,39 @@ def generate_general_xlsx_bytes(meta: Dict[str, Any], df_gen: pd.DataFrame) -> b
     for c_idx, col_name in enumerate(df_gen.columns):
         ws.write(3, c_idx, str(col_name), f_hdr)
 
+    # Check if any column is defined as a computed formula column
+    computed_map = {}
+    col_name_to_idx = {str(c): idx for idx, c in enumerate(df_gen.columns)}
+    for cc in meta.get("computed_cols", []) or []:
+        cname = str(cc.get("col_name", ""))
+        ca = str(cc.get("col_a", ""))
+        cb = str(cc.get("col_b", ""))
+        op = str(cc.get("op", ""))
+        if cname in col_name_to_idx and ca in col_name_to_idx and cb in col_name_to_idx:
+            computed_map[col_name_to_idx[cname]] = (op, col_name_to_idx[ca], col_name_to_idx[cb])
+
     n_rows = len(df_gen)
     for r_idx, row in df_gen.reset_index(drop=True).iterrows():
+        er = 5 + r_idx
         for c_idx, col_name in enumerate(df_gen.columns):
             val = row[col_name]
             if c_idx == 0 and chart_type != "scatter":
                 ws.write(4 + r_idx, c_idx, str(val), f_lbl)
+            elif c_idx in computed_map:
+                op, ia, ib = computed_map[c_idx]
+                la = xlsxwriter.utility.xl_col_to_name(ia)
+                lb = xlsxwriter.utility.xl_col_to_name(ib)
+                num_fmt = f_num_int if col_is_int.get(c_idx, False) else f_num_dec
+                if op == "add":
+                    ws.write_formula(4 + r_idx, c_idx, f"={la}{er}+{lb}{er}", num_fmt)
+                elif op == "sub":
+                    ws.write_formula(4 + r_idx, c_idx, f"={la}{er}-{lb}{er}", num_fmt)
+                elif op == "mul":
+                    ws.write_formula(4 + r_idx, c_idx, f"={la}{er}*{lb}{er}", num_fmt)
+                elif op == "div":
+                    ws.write_formula(4 + r_idx, c_idx, f"=IF({lb}{er}=0,0,{la}{er}/{lb}{er})", num_fmt)
+                elif op == "pct_diff":
+                    ws.write_formula(4 + r_idx, c_idx, f"=IF({lb}{er}=0,0,({la}{er}-{lb}{er})/{lb}{er})", num_fmt)
             else:
                 num_fmt = f_num_int if col_is_int.get(c_idx, False) else f_num_dec
                 try:
@@ -727,13 +754,48 @@ def generate_general_xlsx_bytes(meta: Dict[str, Any], df_gen: pd.DataFrame) -> b
                 except (ValueError, TypeError):
                     ws.write(4 + r_idx, c_idx, str(val), f_lbl)
 
-    # Total row
+    # Smart Summary Row(s): SUM for volumes/quantities, AVERAGE (or Weighted Avg) for grades/percentages
+    col_rules = meta.get("col_rules", {}) or {}
+    weight_col_idx = None
+    for c_idx, col_name in enumerate(df_gen.columns):
+        if c_idx > 0 and any(k in str(col_name).lower() for k in ("wmt", "ton", "ore mined", "volume", "bcm")):
+            weight_col_idx = c_idx
+            break
+
     tot_r = 4 + n_rows
-    ws.write(tot_r, 0, "Total", f_tot_int)
+    ws.write(tot_r, 0, "Total / Rata-rata", f_tot_int)
     for c_idx in range(1, len(df_gen.columns)):
+        col_name = str(df_gen.columns[c_idx])
         col_ltr = xlsxwriter.utility.xl_col_to_name(c_idx)
         tot_fmt = f_tot_int if col_is_int.get(c_idx, False) else f_tot_dec
-        ws.write_formula(tot_r, c_idx, f"=SUM({col_ltr}5:{col_ltr}{4 + n_rows})", tot_fmt)
+        rule = col_rules.get(col_name, "")
+        if not rule:
+            if any(k in col_name.lower() for k in ("%", "grade", "kadar", "moisture", "rasio", "ratio", "harga", "price", "avg", "rata")):
+                rule = "average"
+            else:
+                rule = "sum"
+        if rule == "average" and weight_col_idx is not None and weight_col_idx != c_idx and chart_type == "table":
+            w_ltr = xlsxwriter.utility.xl_col_to_name(weight_col_idx)
+            ws.write_formula(
+                tot_r, c_idx,
+                f"=IF(SUM({w_ltr}5:{w_ltr}{4 + n_rows})=0,AVERAGE({col_ltr}5:{col_ltr}{4 + n_rows}),SUMPRODUCT({w_ltr}5:{w_ltr}{4 + n_rows},{col_ltr}5:{col_ltr}{4 + n_rows})/SUM({w_ltr}5:{w_ltr}{4 + n_rows}))",
+                tot_fmt,
+            )
+        elif rule == "average":
+            ws.write_formula(tot_r, c_idx, f"=AVERAGE({col_ltr}5:{col_ltr}{4 + n_rows})", tot_fmt)
+        else:
+            ws.write_formula(tot_r, c_idx, f"=SUM({col_ltr}5:{col_ltr}{4 + n_rows})", tot_fmt)
+
+    if chart_type == "table" and meta.get("include_min_max", True) and n_rows > 0:
+        min_r = tot_r + 1
+        max_r = tot_r + 2
+        ws.write(min_r, 0, "Minimum", f_tot_int)
+        ws.write(max_r, 0, "Maximum", f_tot_int)
+        for c_idx in range(1, len(df_gen.columns)):
+            col_ltr = xlsxwriter.utility.xl_col_to_name(c_idx)
+            tot_fmt = f_tot_int if col_is_int.get(c_idx, False) else f_tot_dec
+            ws.write_formula(min_r, c_idx, f"=MIN({col_ltr}5:{col_ltr}{4 + n_rows})", tot_fmt)
+            ws.write_formula(max_r, c_idx, f"=MAX({col_ltr}5:{col_ltr}{4 + n_rows})", tot_fmt)
 
     if chart_type != "table" and len(df_gen.columns) > 1 and n_rows > 0:
         palette = ["#0B3C6D", "#0E7C6B", "#F4B41A", "#F37021", "#C62828", "#0077B6", "#6B46C1"]
