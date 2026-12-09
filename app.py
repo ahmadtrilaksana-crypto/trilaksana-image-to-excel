@@ -43,6 +43,7 @@ st.markdown("""
 <div class="main-header">
     <h2>📊 Modul 17 — Image-to-Excel Chart Studio</h2>
     <p>Trilaksana Mining Suite • Ekstrak Gambar Grafik / Slide menjadi File Excel (.xlsx) Dinamis &amp; Presisi</p>
+    <p style="font-size: 0.78rem; margin-top: 0.35rem; opacity: 0.85;">© 2026 Created by <b>Dr. Ir. Ahmad Raymond Trilaksana, S.T., M.Ak., IPM, ASEAN Eng.</b> &nbsp;|&nbsp; 📧 ahmad.trilaksana@gmail.com &nbsp;|&nbsp; 🌐 www.trilaksanamining.my.id</p>
 </div>
 """, unsafe_allow_html=True)
 
@@ -135,6 +136,15 @@ with st.sidebar:
     )
     st.session_state["chart_mode"] = mode_choice
     st.caption("Versi 1.0 • Terintegrasi Pusat Kontrol Modul 17")
+    st.divider()
+    st.markdown("""
+    <div style="font-size: 0.78rem; line-height: 1.5; opacity: 0.9;">
+        <b>Created by:</b><br/>
+        Dr. Ir. Ahmad Raymond Trilaksana, S.T., M.Ak., IPM, ASEAN Eng.<br/>
+        📧 <a href="mailto:ahmad.trilaksana@gmail.com">ahmad.trilaksana@gmail.com</a><br/>
+        🌐 <a href="https://www.trilaksanamining.my.id" target="_blank">www.trilaksanamining.my.id</a>
+    </div>
+    """, unsafe_allow_html=True)
 
 # --- MAIN LAYOUT ---
 col_up, col_edit = st.columns([1.0, 1.35], gap="large")
@@ -287,3 +297,12 @@ if st.session_state.get("out_xlsx"):
     )
     if st.session_state.get("out_png"):
         st.image(st.session_state["out_png"], caption="Preview Tab 'Grafik Identik' (300 DPI)", use_container_width=True)
+
+st.markdown("""
+<hr style="margin-top: 2.5rem; margin-bottom: 0.8rem; opacity: 0.25;">
+<div style="text-align: center; font-size: 0.8rem; opacity: 0.75; padding-bottom: 1rem;">
+    © 2026 <b>Dr. Ir. Ahmad Raymond Trilaksana, S.T., M.Ak., IPM, ASEAN Eng.</b> &nbsp;•&nbsp;
+    <a href="mailto:ahmad.trilaksana@gmail.com">ahmad.trilaksana@gmail.com</a> &nbsp;•&nbsp;
+    <a href="https://www.trilaksanamining.my.id" target="_blank">www.trilaksanamining.my.id</a>
+</div>
+""", unsafe_allow_html=True)
