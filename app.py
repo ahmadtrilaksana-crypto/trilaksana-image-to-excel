@@ -16,6 +16,7 @@ from vision_extractor import extract_chart_from_images
 from excel_generator import (
     generate_waterfall_xlsx_bytes,
     generate_general_xlsx_bytes,
+    generate_multi_sheet_xlsx_bytes,
     render_waterfall_png_bytes,
 )
 
@@ -130,11 +131,18 @@ with st.sidebar:
         _load_sample_waterfall()
         st.rerun()
 
+    mode_options = ["waterfall_dual_axis", "multi_sheet_tables", "general_chart"]
+    mode_labels = {
+        "waterfall_dual_axis": "Waterfall Dual Y-Axis (RnR)",
+        "multi_sheet_tables": "Multi-Tab & Rumus Lintas-Sheet",
+        "general_chart": "Grafik Umum / Tabel Tunggal",
+    }
+    cur_mode = st.session_state.get("chart_mode", "waterfall_dual_axis")
     mode_choice = st.radio(
         "Mode Output Excel",
-        ["waterfall_dual_axis", "general_chart"],
-        format_func=lambda x: "Waterfall Dual Y-Axis (RnR)" if x == "waterfall_dual_axis" else "Grafik Umum / Tabel",
-        index=0 if st.session_state.get("chart_mode") == "waterfall_dual_axis" else 1,
+        mode_options,
+        format_func=lambda x: mode_labels.get(x, x),
+        index=mode_options.index(cur_mode) if cur_mode in mode_options else 0,
     )
     st.session_state["chart_mode"] = mode_choice
     st.caption("Versi 1.0 • Terintegrasi Pusat Kontrol Modul 17")
@@ -218,6 +226,11 @@ with col_up:
                         if mode == "waterfall_dual_axis":
                             st.session_state["df_res"] = pd.DataFrame(wf.get("resources", []))
                             st.session_state["df_rsv"] = pd.DataFrame(wf.get("reserves", []))
+                        elif mode == "multi_sheet_tables":
+                            raw_sheets = extracted.get("sheets", []) or []
+                            for s in raw_sheets:
+                                s["df"] = pd.DataFrame(s.get("rows", []))
+                            st.session_state["sheets_data"] = raw_sheets
                         else:
                             gen_obj = extracted.get("general_data", {}) or {}
                             gen_rows = gen_obj.get("rows", [])
@@ -285,6 +298,34 @@ with col_edit:
                     st.session_state["out_xlsx"] = xlsx_bytes
                     st.session_state["out_png"] = png_bytes
                     st.session_state["out_name"] = "Waterfall_RnR_Dashboard_Dinamis.xlsx"
+        elif st.session_state["chart_mode"] == "multi_sheet_tables":
+            sheets_list = st.session_state.get("sheets_data", [])
+            if not sheets_list:
+                st.warning("Belum ada data multi-tab. Pilih beberapa halaman PDF lalu klik Ekstrak Data.")
+            else:
+                tabs = st.tabs([s.get("sheet_name", f"Tab {i+1}") for i, s in enumerate(sheets_list)])
+                edited_sheets = []
+                for idx_s, (tab, s_obj) in enumerate(zip(tabs, sheets_list)):
+                    with tab:
+                        st.markdown(f"**{s_obj.get('title', s_obj.get('sheet_name', ''))}**")
+                        df_ed = st.data_editor(
+                            s_obj.get("df", pd.DataFrame(s_obj.get("rows", []))),
+                            num_rows="dynamic",
+                            use_container_width=True,
+                            key=f"editor_sheet_{idx_s}",
+                        )
+                        f_list = s_obj.get("formulas", []) or []
+                        if f_list:
+                            st.caption("Rumus otomatis: " + " | ".join(f"`{fm['col_name']}` = `{fm['expr']}`" for fm in f_list))
+                        s_copy = dict(s_obj)
+                        s_copy["df"] = df_ed
+                        edited_sheets.append(s_copy)
+                if st.button("⚡ Generate Multi-Tab Excel (.xlsx)", type="primary", use_container_width=True):
+                    with st.spinner("Membuat file .xlsx Multi-Tab dengan rumus lintas-sheet..."):
+                        xlsx_bytes = generate_multi_sheet_xlsx_bytes(meta, edited_sheets)
+                        st.session_state["out_xlsx"] = xlsx_bytes
+                        st.session_state["out_png"] = None
+                        st.session_state["out_name"] = "Laporan_Multi_Tab_Dinamis.xlsx"
         else:
             chart_types = [
                 "column", "stacked_column", "bar", "stacked_bar",

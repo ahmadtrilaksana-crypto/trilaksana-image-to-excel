@@ -17,15 +17,16 @@ Analyze the uploaded image carefully and extract ALL numerical data, labels, tit
 
 First, determine `chart_mode`:
 - Use `"waterfall_dual_axis"` ONLY if the image is a Dual Y-Axis Waterfall chart comparing Resources (Left Y-axis) and Reserves (Right Y-axis) with starting classes, additions (e.g. Exploration, Factorial), deductions (e.g. Production/Depletion), and ending classes.
-- Use `"general_chart"` for any other chart or table (e.g., `"column"`, `"stacked_column"`, `"bar"`, `"stacked_bar"`, `"line"`, `"combo"`, `"area"`, `"stacked_area"`, `"pie"`, `"doughnut"`, `"radar"`, `"scatter"`, `"table"`).
+- Use `"multi_sheet_tables"` when MULTIPLE images/PDF pages are provided containing separate tables (e.g. Parameter/Assumptions page + Production table + OPEX/Margin table) that should become separate Excel tabs with cross-sheet formulas.
+- Use `"general_chart"` for a single chart or single table (e.g., `"column"`, `"stacked_column"`, `"bar"`, `"stacked_bar"`, `"line"`, `"combo"`, `"area"`, `"stacked_area"`, `"pie"`, `"doughnut"`, `"radar"`, `"scatter"`, `"table"`).
   - Use `"combo"` when the chart combines vertical bars/columns AND a line (often with Left & Right Y-axes).
   - Use `"radar"` for spider/polar/radar charts.
   - Use `"scatter"` for X-Y scatter plots with numeric X and Y axes.
 
 Return ONLY valid JSON (no markdown fences) matching this exact schema:
 {
-  "chart_mode": "waterfall_dual_axis" | "general_chart",
-  "chart_type": "waterfall_dual_axis" | "column" | "stacked_column" | "bar" | "stacked_bar" | "line" | "combo" | "area" | "stacked_area" | "pie" | "doughnut" | "radar" | "scatter" | "table",
+  "chart_mode": "waterfall_dual_axis" | "multi_sheet_tables" | "general_chart",
+  "chart_type": "waterfall_dual_axis" | "multi_sheet_tables" | "column" | "stacked_column" | "bar" | "stacked_bar" | "line" | "combo" | "area" | "stacked_area" | "pie" | "doughnut" | "radar" | "scatter" | "table",
   "title": "Main chart title",
   "subtitle": "Subtitle or unit description",
   "unit": "e.g. Kg Logam Insitu Au",
@@ -65,16 +66,30 @@ Return ONLY valid JSON (no markdown fences) matching this exact schema:
     "computed_cols": [
       {"col_name": "Selisih", "op": "sub", "col_a": "Series 2", "col_b": "Series 1"}
     ]
-  }
+  },
+  "sheets": [
+    {
+      "sheet_name": "Halaman_2",
+      "title": "Table title for this tab",
+      "rows": [
+        {"Kategori": "Item A", "Col1": 100, "Col2": 200}
+      ],
+      "col_rules": {"Col1": "sum", "Col2": "sum"},
+      "formulas": [
+        {"col_name": "Col2", "expr": "={Col1} * 2"}
+      ]
+    }
+  ]
 }
 
 Rules:
 1. Convert Indonesian thousand separators (e.g. "22.650" -> 22650, "2.352" -> 2352) to plain numbers.
 2. Keep negative signs for deductions/production (e.g. -837, -167, -670).
 3. If `chart_mode` is `"general_chart"`, populate `general_data.rows` with clean numeric values for every visible bar/point/slice/row (exclude any bottom Total/Average summary row from `rows` because Excel will calculate it with formulas).
-4. For `col_rules`: use `"sum"` for volumes/tonnages/costs/revenues, `"average"` for grades/percentages/ratios/prices.
-5. If the image is a table containing a calculated column (e.g. Total, Selisih/Diff, Ratio/Recovery), optionally list it in `computed_cols` with `op` in `["add", "sub", "mul", "div", "pct_diff"]` referencing `col_a` and `col_b` so Excel writes live formulas.
-6. Ensure all numbers are mathematically consistent with totals shown in the image.
+4. If `chart_mode` is `"multi_sheet_tables"`, populate `sheets` with one object per table/page (e.g. `"Parameter"`, `"Halaman_2"`, `"Halaman_3"`). In `formulas`, write `expr` starting with `=` using `{Column Name}` for same-sheet columns and `'OtherSheetName'!{Column Name}` for cross-sheet references (e.g. `='Halaman_2'!{Pendapatan (USD)}`).
+5. For `col_rules`: use `"sum"` for volumes/tonnages/costs/revenues, `"average"` for grades/percentages/ratios/prices.
+6. If the image is a single table containing a calculated column, optionally list it in `computed_cols` with `op` in `["add", "sub", "mul", "div", "pct_diff"]`.
+7. Ensure all numbers are mathematically consistent with totals shown in the image.
 """
 
 

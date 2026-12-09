@@ -908,3 +908,182 @@ def generate_general_xlsx_bytes(meta: Dict[str, Any], df_gen: pd.DataFrame) -> b
     wb.close()
     xlsx_buf.seek(0)
     return xlsx_buf.read()
+
+
+def generate_multi_sheet_xlsx_bytes(meta: Dict[str, Any], sheets: list) -> bytes:
+    """
+    Generate a multi-tab .xlsx workbook where each page/table gets its own worksheet
+    and supports cross-sheet formulas (e.g. ='Halaman_2'!{Pendapatan (USD)}).
+    """
+    xlsx_buf = io.BytesIO()
+    wb = xlsxwriter.Workbook(xlsx_buf, {"in_memory": True})
+
+    f_title = wb.add_format({"bold": True, "font_size": 14, "font_color": "#0B3C6D"})
+    f_sub = wb.add_format({"font_size": 9.5, "font_color": "#4A5568"})
+    f_hdr = wb.add_format({"bold": True, "font_color": "#FFFFFF", "bg_color": "#0B3C6D", "border": 1, "align": "center", "valign": "vcenter"})
+    f_lbl = wb.add_format({"bold": True, "border": 1, "bg_color": "#F8FAFC", "valign": "vcenter"})
+    f_num_int = wb.add_format({"num_format": "#,##0", "border": 1, "valign": "vcenter"})
+    f_num_dec = wb.add_format({"num_format": "General", "border": 1, "valign": "vcenter"})
+    f_tot_int = wb.add_format({"num_format": "#,##0", "border": 1, "bold": True, "bg_color": "#EDF2F7", "valign": "vcenter"})
+    f_tot_dec = wb.add_format({"num_format": "General", "border": 1, "bold": True, "bg_color": "#EDF2F7", "valign": "vcenter"})
+    f_note = wb.add_format({"italic": True, "font_size": 9, "font_color": "#2D3748", "text_wrap": True})
+
+    # Pass 1: Build lookup map: sheet_name -> {col_name: col_letter}
+    sheet_col_map = {}
+    clean_sheets = []
+    for idx_s, s in enumerate(sheets):
+        raw_name = str(s.get("sheet_name", f"Sheet_{idx_s + 1}"))
+        # Sanitize Excel sheet name (max 31 chars, no []:*?/\ )
+        safe_name = re.sub(r'[\[\]:*?/\\]', '_', raw_name)[:31] or f"Sheet_{idx_s + 1}"
+        df_s = s.get("df")
+        if df_s is None:
+            df_s = pd.DataFrame(s.get("rows", []))
+        col_map = {str(c): xlsxwriter.utility.xl_col_to_name(ci) for ci, c in enumerate(df_s.columns)}
+        sheet_col_map[raw_name] = (safe_name, col_map)
+        sheet_col_map[safe_name] = (safe_name, col_map)
+        clean_sheets.append((safe_name, s, df_s, col_map))
+
+    def _resolve_formula(expr: str, cur_col_map: dict, excel_row: int) -> str:
+        f_str = str(expr).strip()
+        if not f_str.startswith("="):
+            f_str = "=" + f_str
+        # First resolve cross-sheet references: 'OtherSheet'!{ColName}
+        def _repl_cross(m):
+            ref_sheet = m.group(1)
+            ref_col = m.group(2)
+            if ref_sheet in sheet_col_map:
+                tgt_safe, tgt_cols = sheet_col_map[ref_sheet]
+                if ref_col in tgt_cols:
+                    return f"'{tgt_safe}'!{tgt_cols[ref_col]}{excel_row}"
+            return m.group(0)
+
+        f_str = re.sub(r"'([^']+)'!\{([^}]+)\}", _repl_cross, f_str)
+
+        # Then resolve same-sheet references: {ColName}
+        def _repl_local(m):
+            ref_col = m.group(1)
+            if ref_col in cur_col_map:
+                return f"{cur_col_map[ref_col]}{excel_row}"
+            return m.group(0)
+
+        f_str = re.sub(r"\{([^}]+)\}", _repl_local, f_str)
+        return f_str
+
+    # Pass 2: Write each worksheet
+    for idx_s, (safe_name, s, df_s, col_map) in enumerate(clean_sheets):
+        ws = wb.add_worksheet(safe_name)
+        ws.hide_gridlines(2)
+        ws.set_landscape()
+        ws.fit_to_pages(1, 1)
+
+        s_title = s.get("title", meta.get("title", safe_name))
+        ws.write("A1", s_title, f_title)
+        ws.write("A2", meta.get("subtitle", ""), f_sub)
+        ws.set_row(3, 24)
+
+        if len(df_s.columns) == 0:
+            continue
+
+        # Auto-fit columns
+        for ci, cname in enumerate(df_s.columns):
+            max_len = len(str(cname))
+            for v in df_s[cname].tolist():
+                max_len = max(max_len, len(str(v)))
+            ws.set_column(ci, ci, min(max(max_len + 5, 16), 36))
+
+        # Integer vs decimal detection
+        col_is_int = {}
+        for ci, cname in enumerate(df_s.columns):
+            if ci == 0:
+                continue
+            is_int = True
+            for v in df_s[cname].tolist():
+                try:
+                    fv = float(v)
+                    if fv != int(fv):
+                        is_int = False
+                        break
+                except (ValueError, TypeError):
+                    is_int = False
+                    break
+            col_is_int[ci] = is_int
+
+        # Header
+        for ci, cname in enumerate(df_s.columns):
+            ws.write(3, ci, str(cname), f_hdr)
+
+        # Formula map for this sheet
+        formula_map = {}
+        for fm in s.get("formulas", []) or []:
+            fc = str(fm.get("col_name", ""))
+            fe = str(fm.get("expr", ""))
+            if fc and fe:
+                formula_map[fc] = fe
+
+        n_rows = len(df_s)
+        for r_idx, row in df_s.reset_index(drop=True).iterrows():
+            er = 5 + r_idx
+            for ci, cname in enumerate(df_s.columns):
+                cname_s = str(cname)
+                val = row[cname]
+                if ci == 0:
+                    ws.write(4 + r_idx, ci, str(val), f_lbl)
+                elif cname_s in formula_map:
+                    num_fmt = f_num_int if col_is_int.get(ci, False) else f_num_dec
+                    resolved = _resolve_formula(formula_map[cname_s], col_map, er)
+                    ws.write_formula(4 + r_idx, ci, resolved, num_fmt)
+                else:
+                    num_fmt = f_num_int if col_is_int.get(ci, False) else f_num_dec
+                    try:
+                        ws.write(4 + r_idx, ci, float(val), num_fmt)
+                    except (ValueError, TypeError):
+                        ws.write(4 + r_idx, ci, str(val), f_lbl)
+
+        # Summary rows
+        col_rules = s.get("col_rules", {}) or {}
+        weight_col_idx = None
+        for ci, cname in enumerate(df_s.columns):
+            if ci > 0 and any(k in str(cname).lower() for k in ("wmt", "ton", "ore mined", "volume", "bcm")):
+                weight_col_idx = ci
+                break
+
+        tot_r = 4 + n_rows
+        ws.write(tot_r, 0, "Total / Rata-rata", f_tot_int)
+        for ci in range(1, len(df_s.columns)):
+            cname_s = str(df_s.columns[ci])
+            col_ltr = xlsxwriter.utility.xl_col_to_name(ci)
+            tot_fmt = f_tot_int if col_is_int.get(ci, False) else f_tot_dec
+            rule = col_rules.get(cname_s, "")
+            if not rule:
+                if any(k in cname_s.lower() for k in ("%", "grade", "kadar", "moisture", "rasio", "ratio", "harga", "price", "avg", "rata")):
+                    rule = "average"
+                else:
+                    rule = "sum"
+            if rule == "average" and weight_col_idx is not None and weight_col_idx != ci:
+                w_ltr = xlsxwriter.utility.xl_col_to_name(weight_col_idx)
+                ws.write_formula(
+                    tot_r, ci,
+                    f"=IF(SUM({w_ltr}5:{w_ltr}{4 + n_rows})=0,AVERAGE({col_ltr}5:{col_ltr}{4 + n_rows}),SUMPRODUCT({w_ltr}5:{w_ltr}{4 + n_rows},{col_ltr}5:{col_ltr}{4 + n_rows})/SUM({w_ltr}5:{w_ltr}{4 + n_rows}))",
+                    tot_fmt,
+                )
+            elif rule == "average":
+                ws.write_formula(tot_r, ci, f"=AVERAGE({col_ltr}5:{col_ltr}{4 + n_rows})", tot_fmt)
+            else:
+                ws.write_formula(tot_r, ci, f"=SUM({col_ltr}5:{col_ltr}{4 + n_rows})", tot_fmt)
+
+        if n_rows > 0:
+            ws.write(tot_r + 1, 0, "Minimum", f_tot_int)
+            ws.write(tot_r + 2, 0, "Maximum", f_tot_int)
+            for ci in range(1, len(df_s.columns)):
+                col_ltr = xlsxwriter.utility.xl_col_to_name(ci)
+                tot_fmt = f_tot_int if col_is_int.get(ci, False) else f_tot_dec
+                ws.write_formula(tot_r + 1, ci, f"=MIN({col_ltr}5:{col_ltr}{4 + n_rows})", tot_fmt)
+                ws.write_formula(tot_r + 2, ci, f"=MAX({col_ltr}5:{col_ltr}{4 + n_rows})", tot_fmt)
+
+        if idx_s == 0 and meta.get("calculation_explanation"):
+            ws.merge_range(tot_r + 4, 0, tot_r + 5, max(1, len(df_s.columns) - 1),
+                           f"Dasar Perhitungan: {meta['calculation_explanation']}", f_note)
+
+    wb.close()
+    xlsx_buf.seek(0)
+    return xlsx_buf.read()
