@@ -822,9 +822,23 @@ def generate_general_xlsx_bytes(meta: Dict[str, Any], df_gen: pd.DataFrame) -> b
 
             ch.set_title({"name": title, "name_font": {"size": 12, "bold": True, "color": "#0B3C6D"}})
             if chart_type not in ("pie", "doughnut", "radar"):
-                ch.set_y_axis({"name": y1_label, "major_gridlines": {"visible": True, "line": {"color": "#E2E8F0"}}})
+                y_ax_opts = {"name": y1_label, "major_gridlines": {"visible": True, "line": {"color": "#E2E8F0"}}}
                 if chart_type == "scatter":
-                    ch.set_x_axis({"name": str(df_gen.columns[0]), "major_gridlines": {"visible": True, "line": {"color": "#E2E8F0"}}})
+                    try:
+                        xs = pd.to_numeric(df_gen.iloc[:, 0], errors="coerce").dropna()
+                        ys = pd.to_numeric(df_gen.iloc[:, 1], errors="coerce").dropna()
+                        if len(xs) > 0:
+                            x_span = max(float(xs.max() - xs.min()), 0.1)
+                            x_min = round(float(xs.min()) - x_span * 0.12, 2)
+                            x_max = round(float(xs.max()) + x_span * 0.12, 2)
+                            ch.set_x_axis({"name": str(df_gen.columns[0]), "min": x_min, "max": x_max, "major_gridlines": {"visible": True, "line": {"color": "#E2E8F0"}}})
+                        if len(ys) > 0:
+                            y_span = max(float(ys.max() - ys.min()), 0.1)
+                            y_ax_opts["min"] = round(float(ys.min()) - y_span * 0.15, 1)
+                            y_ax_opts["max"] = round(float(ys.max()) + y_span * 0.15, 1)
+                    except Exception:
+                        ch.set_x_axis({"name": str(df_gen.columns[0]), "major_gridlines": {"visible": True, "line": {"color": "#E2E8F0"}}})
+                ch.set_y_axis(y_ax_opts)
             ch.set_legend({"position": "top"})
             ch.set_size({"width": 960, "height": 480})
             ws.insert_chart(tot_r + 2, 0, ch)
